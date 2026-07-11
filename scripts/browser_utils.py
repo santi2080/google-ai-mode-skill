@@ -8,7 +8,7 @@ import random
 from typing import Optional
 
 from patchright.sync_api import Playwright, Browser, BrowserContext, Page
-from config import BROWSER_ARGS, USER_AGENT, BROWSER_PROFILE_DIR, LOCALE, EXTRA_HTTP_HEADERS
+from config import BROWSER_ARGS, USER_AGENT, BROWSER_PROFILE_DIR, LOCALE, EXTRA_HTTP_HEADERS, PROXY_SERVER
 
 
 class BrowserFactory:
@@ -90,6 +90,7 @@ class BrowserFactory:
             extra_http_headers=EXTRA_HTTP_HEADERS,  # Force English language headers
             args=BROWSER_ARGS,
             ignore_default_args=["--enable-automation"],
+            **({"proxy": {"server": PROXY_SERVER}} if PROXY_SERVER else {}),
         )
 
     @staticmethod

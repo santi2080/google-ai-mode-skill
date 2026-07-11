@@ -784,6 +784,12 @@ def main():
     # Options
     parser.add_argument("--output", type=str, help="Custom output filename")
     parser.add_argument("--show-browser", action="store_true", help="Run browser visibly (for debugging or captcha solving)")
+    parser.add_argument("--auto-retry-with-browser", action="store_true",
+                        help="If headless mode hits a CAPTCHA, automatically restart in visible mode and retry. "
+                             "You solve the CAPTCHA once in the popup window, the script continues. "
+                             "Pairs with --max-retries (default 1).")
+    parser.add_argument("--max-retries", type=int, default=1,
+                        help="Max visible-mode retries after a headless CAPTCHA (only used with --auto-retry-with-browser). Default: 1")
     parser.add_argument("--json", action="store_true", help="Save raw JSON alongside Markdown")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logging to logs/ folder")
     parser.add_argument("--save", action="store_true", help="Save results to skill results/ folder instead of current directory")
@@ -822,6 +828,31 @@ def main():
     try:
         scraper.start()
         result = scraper.scrape(query)
+
+        # --- CAPTCHA auto-retry in visible mode ---
+        # When running headless with --auto-retry-with-browser, a CAPTCHA is
+        # recoverable: restart the browser visibly, user solves the CAPTCHA
+        # in the popup window, the script continues. Up to --max-retries times.
+        retry_count = 0
+        while (not result['success']
+               and result.get('error') == 'CAPTCHA_REQUIRED'
+               and not args.show_browser
+               and args.auto_retry_with_browser
+               and retry_count < args.max_retries):
+            retry_count += 1
+            print(f"\n⚠️  CAPTCHA in headless mode — auto-retry {retry_count}/{args.max_retries} in visible mode.")
+            print("   A Chrome window will open. Please solve the CAPTCHA there; the script will continue automatically.")
+            logger.info(f"CAPTCHA hit in headless; restarting in visible mode (attempt {retry_count}/{args.max_retries})")
+
+            # Tear down the headless browser first so we don't leave it dangling.
+            try:
+                scraper.stop()
+            except Exception as _e:
+                logger.debug(f"Error stopping headless scraper before retry: {_e}")
+
+            scraper = GoogleAIScraper(headless=False, logger=logger)
+            scraper.start()
+            result = scraper.scrape(query)
 
         if result['success']:
             print("\n✅ SEARCH SUCCESSFUL")

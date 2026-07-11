@@ -1,13 +1,54 @@
 ---
-name: google-ai-mode-skill
-description: Use this skill when the user requests current information, documentation, coding examples, or web research beyond the knowledge cutoff. Queries Google's AI Search mode to retrieve comprehensive AI-generated overviews with source citations from 100+ websites. Returns markdown with inline footnoted references [1][2][3]. You will receive a detailed Markdown file with references and information summarized directly from Google's AI search. Ideal for you to get new information and clues for further research.
+name: google-ai-mode
+description: "Google AI 模式技能 - Query Google's AI Search mode for comprehensive, source-grounded answers. Use when the user wants current information beyond knowledge cutoff, documentation, coding examples, technical comparisons, or web research with citations."
+version: 1.1.0
+last_updated: 2026-06-11
+author: agent
 ---
 
 # Google AI Mode Skill
 
 Query Google's AI Search mode to retrieve comprehensive, source-grounded answers from across the web.
 
-## When to Use This Skill
+## Triggers
+
+- `/google-ai-mode` — activate Google AI search mode
+- "搜索...", "Google AI", "AI 搜索"
+- "search the web", "web research", "Google AI search", "AI mode"
+- "find information about", "look up", "research"
+- Any request for current information beyond knowledge cutoff (post-January 2025)
+- Any request for documentation, coding examples, or implementation patterns
+
+## Service Quirks
+
+| Region/Country | Behavior | Workaround |
+|----------------|----------|------------|
+| China / GFW regions | Browser cannot reach Google directly (page load timeout) | **Browser must route through a proxy.** The skill auto-reads `HTTPS_PROXY`/`ALL_PROXY` at launch and passes it to Chromium. Ensure your proxy env var is set before running. |
+| China / shared proxy IP | CAPTCHA frequently triggered | Use English queries; keep the persistent profile warm (solve CAPTCHA once with `--show-browser`); switch to a clean/dedicated proxy IP if CAPTCHA stays frequent. |
+| US/UK/DE | AI Mode fully available | No workaround needed |
+| Other regions | AI Mode may be limited | Use proxy/VPN to supported region |
+| First-time use | CAPTCHA often required | Solve once with `--show-browser`, session preserved |
+| Non-English queries | Higher CAPTCHA rate | Always translate to English first |
+
+## Discovery
+
+```bash
+# Test if AI Mode is available in your region
+python scripts/run.py search.py --query "test" --debug 2>&1 | grep -i "ai mode"
+
+# Check skill version and capabilities
+cat ~/.claude/skills/google-ai-mode/SKILL.md | grep -A5 "version:"
+
+# List saved search results
+ls -la ~/.claude/skills/google-ai-mode/results/ 2>/dev/null || echo "No results yet"
+```
+
+| Requirement | Details |
+|-------------|---------|
+| Browser | Google Chrome (not Chromium) |
+| Dependencies | patchright, beautifulsoup4, html-to-markdown |
+| Profile | Persistent at `~/.cache/google-ai-mode-skill/chrome_profile` |
+| First run | Creates `.venv`, installs deps, downloads Chrome |
 
 Trigger this skill when the user:
 - Requests current information beyond the knowledge cutoff (post-January 2025)
@@ -49,6 +90,16 @@ python scripts/run.py search.py --query "..." --debug --save
 **`--show-browser`** - Show browser window (for CAPTCHA solving)
 ```bash
 python scripts/run.py search.py --query "..." --show-browser
+```
+
+**`--auto-retry-with-browser`** - If headless mode hits a CAPTCHA, automatically restart in visible mode and retry. A Chrome window pops up; solve the CAPTCHA there and the script continues. Pairs with `--max-retries` (default 1).
+```bash
+python scripts/run.py search.py --query "..." --save --auto-retry-with-browser
+```
+
+**`--max-retries <N>`** - Max visible-mode retries after a headless CAPTCHA (only used with `--auto-retry-with-browser`, default 1).
+```bash
+python scripts/run.py search.py --query "..." --auto-retry-with-browser --max-retries 2
 ```
 
 **`--output <path>`** - Custom output file path
@@ -93,10 +144,33 @@ python scripts/run.py search.py --query "..." --output result.md --json
 ### Workflow
 
 1. Receive user request
-2. Optimize query using template above
-3. Inform user: "Searching for: '[optimized query]'"
+2. **Language Detection & Translation** (CRITICAL - Avoids CAPTCHA):
+   - If query contains non-ASCII characters (Chinese, Japanese, Korean, etc.):
+     a. Translate query to English using internal knowledge
+     b. Inform user: "正在搜索：'[中文原意]' → 英文查询：'[English query]'"
+   - If query is ASCII (English): use as-is
+3. Optimize English query using template above
 4. Execute search with `--save --debug` flags
-5. Return results with inline citations [1][2][3]
+5. **Result Translation** (if original query was non-English):
+   - Translate result summary to user's language
+   - Keep source citations in original English
+6. Return translated results with inline citations [1][2][3]
+
+### Language Handling
+
+**Why translate to English?**
+- Chinese/non-English queries trigger Google CAPTCHA
+- English queries bypass CAPTCHA with persistent browser context
+- Google AI Mode works best with English input
+
+**Translation Examples:**
+
+| User Query (中文) | Translated Query (English) |
+|------------------|---------------------------|
+| "M5 芯片提升" | "Apple M5 chip performance improvements 2026" |
+| "Python 异步编程" | "Python async programming best practices 2026" |
+| "React Hooks 怎么用" | "React hooks usage examples and best practices 2026" |
+| "PostgreSQL 性能优化" | "PostgreSQL performance optimization techniques 2026" |
 
 ## Script Execution
 
@@ -189,7 +263,8 @@ python scripts/run.py search.py --query "Microservices security patterns 2026 (A
 | Issue | Solution |
 |-------|----------|
 | `ModuleNotFoundError` | Use `run.py` wrapper, never execute scripts directly |
-| CAPTCHA every time | First-time setup: solve CAPTCHA once with `--show-browser`, then persistent context preserves session |
+| CAPTCHA every time | First-time setup: solve CAPTCHA once with `--show-browser` (or `--auto-retry-with-browser`), then persistent context preserves session. If still frequent, the proxy exit IP is likely flagged — switch to a cleaner/dedicated proxy IP. |
+| Page load timeout in China/GFW regions | Browser is not using your proxy. Ensure `HTTPS_PROXY`/`ALL_PROXY` is exported in the shell before running the skill; the launcher auto-forwards it to Chromium. |
 | No AI overview found | Rephrase query with more specificity using optimization template |
 | Browser fails to start | Verify internet connection and Chrome installation |
 | Need detailed logs | Use `--debug` flag - log saved to `logs/` folder |
@@ -211,3 +286,5 @@ python scripts/run.py search.py --query "Microservices security patterns 2026 (A
 4. **Request structured output** - Tables and comparisons improve usability
 5. **Solve CAPTCHA once** - Persistent context eliminates future CAPTCHAs
 6. **Verify citations** - Check provided sources for accuracy
+7. **Translate non-English queries** - Always convert Chinese/Japanese/Korean to English before searching (avoids CAPTCHA)
+8. **Translate results back** - For user experience, translate summary back to original language while keeping citations in English
